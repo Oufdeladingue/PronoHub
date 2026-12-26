@@ -1,32 +1,70 @@
 name: Keepalive (anti-désactivation des crons)
 
-# GitHub désactive automatiquement les workflows planifiés (schedule:) après
-# 60 jours sans aucun commit sur le repo. Quand ça arrive, TOUS les crons
-# (finalize-tournaments, update-matches, etc.) s'arrêtent silencieusement.
+# GitHub désactive automatiquement les workflows planifiés (schedule:) d'un repo
+# public après 60 jours sans commit. Quand ça arrive, TOUS les crons
+# (finalize-tournaments, update-matches, send-reminders, etc.) s'arrêtent et
+# GitHub envoie un mail « The "…" workflow has been disabled » par workflow.
 #
-# Ce workflow fait un commit automatique léger lorsqu'on approche du seuil,
-# ce qui réarme le compteur d'inactivité et garde les crons actifs.
+# Ce workflow réarme le compteur d'inactivité de chaque workflow en le
+# « ré-activant » via l'API GitHub : c'est l'équivalent automatique du bouton
+# « Enable workflow » / « Continue running workflow » de l'onglet Actions.
+#
+# - Aucun commit n'est créé → pas de redéploiement Coolify.
+# - Aucune action tierce : l'ancienne (gautamkrishnar/keepalive-workflow) est
+#   bloquée par GitHub, le job échouait dès « Set up job ».
+# - Les workflows désactivés À LA MAIN sont laissés tels quels (choix volontaire).
 
 on:
   schedule:
-    # Une fois par semaine (lundi 5h10 UTC)
+    # Une fois par semaine (lundi 5h10 UTC) : large marge avant le seuil de 60 jours
     - cron: '10 5 * * 1'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  actions: write
 
 jobs:
   keepalive:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Réarmer le compteur d'inactivité
-        uses: gautamkrishnar/keepalive-workflow@v2
-        with:
-          # Fait un commit vide uniquement si le dernier commit date de plus de 45 jours
-          # (donc avant le seuil de 60 jours de GitHub)
-          time_elapsed: '45'
-          commit_message: 'chore: keepalive (maintien des crons GitHub Actions)'
+      - name: Réarmer le compteur d'inactivité de chaque workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          workflows=$(gh api "repos/$GH_REPO/actions/workflows?per_page=100" \
+            --jq '.workflows[] | [.id, .state, .path] | @tsv')
+
+          if [ -z "$workflows" ]; then
+            echo "❌ Aucun workflow trouvé (réponse API vide)"
+            exit 1
+          fi
+
+          failed=0
+          while IFS=$'\t' read -r id state path; do
+            case "$state" in
+              active|disabled_inactivity)
+                if gh api -X PUT "repos/$GH_REPO/actions/workflows/$id/enable" --silent; then
+                  echo "✅ $path ($state → réarmé)"
+                else
+                  echo "❌ $path : échec du réarmement"
+                  failed=1
+                fi
+                ;;
+              *)
+                echo "⏭️ $path ignoré (état : $state)"
+                ;;
+            esac
+          done <<< "$workflows"
+
+          # Un échec doit rester visible (mail GitHub) plutôt que de laisser
+          # les crons s'éteindre en silence 60 jours plus tard.
+          if [ "$failed" -ne 0 ]; then
+            echo "❌ Au moins un workflow n'a pas pu être réarmé"
+            exit 1
+          fi
+
+          echo "✅ Tous les workflows planifiés sont réarmés"
