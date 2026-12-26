@@ -1,5 +1,17 @@
 # GitHub Actions - Crons PronoHub
 
+> **Depuis le 26/12/2026, ces workflows ne planifient plus rien.** Les 13 crons sont lancés par le
+> planificateur interne du serveur ([lib/internal-cron.ts](../../lib/internal-cron.ts), liste et
+> horaires dans [lib/internal-cron-core.ts](../../lib/internal-cron-core.ts)), à l'heure de Paris.
+> Raisons : GitHub lançait les crons avec 4 à 9 h de retard et les désactivait après 60 jours sans commit.
+>
+> Les workflows de ce dossier sont **désactivés côté GitHub** (onglet Actions) et gardés comme
+> solution de secours : pour revenir en arrière, les réactiver (`gh workflow enable <fichier>`) et
+> définir `INTERNAL_CRON_DISABLED=1` dans Coolify. Ne jamais laisser les deux actifs en même temps.
+> `keepalive.yml` reste actif : il empêche GitHub de désactiver les workflows encore actifs.
+>
+> Le reste de ce document décrit l'ancien fonctionnement.
+
 Ce dossier contient les workflows GitHub Actions qui remplacent les crons Vercel pour une meilleure fiabilité.
 
 ## 📋 Workflows configurés

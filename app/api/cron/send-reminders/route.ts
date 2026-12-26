@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
+import { getParisParts } from '@/lib/paris-time'
 import { sendMultiTournamentReminderEmail } from '@/lib/email/send'
 import { sendPushNotification } from '@/lib/firebase-admin'
 import { toAppLocale } from '@/lib/i18n/app-locale'
@@ -86,6 +87,7 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = createAdminClient()
     const now = new Date()
+    const parisHour = getParisParts(now).hour
     const startTime = Date.now()
 
     // Plan Hobby Vercel : 1 exécution/jour à 10h
@@ -386,8 +388,9 @@ export async function GET(request: NextRequest) {
         const profile = participant.profiles as any
         if (!profile?.email) continue
 
-        // Vérifier les heures calmes
-        const currentHour = now.getHours()
+        // Vérifier les heures calmes en heure de Paris : le conteneur tourne en UTC, où le passage
+        // de 9h vaut 7h en été et serait écarté à tort
+        const currentHour = parisHour
         const quietStart = 22
         const quietEnd = 8
         if (currentHour >= quietStart || currentHour < quietEnd) continue

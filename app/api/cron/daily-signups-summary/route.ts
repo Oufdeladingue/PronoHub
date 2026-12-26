@@ -4,6 +4,7 @@ import { sendEmail } from '@/lib/email'
 import { ADMIN_EMAIL } from '@/lib/email/admin-templates'
 import { escapeHtml } from '@/lib/email/escape'
 import { assertCron } from '@/lib/cron-auth'
+import { getParisParts, parisWallTimeToUtc } from '@/lib/paris-time'
 
 // Cron job qui s'exécute à 12h et 20h pour récapituler les nouvelles inscriptions
 // Vérifie les inscriptions depuis la dernière exécution (ou depuis 8h si première exécution du jour)
@@ -19,19 +20,19 @@ export async function GET(request: NextRequest) {
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     )
 
-    // Déterminer la période à scanner
-    // Si on est entre 12h et 20h, scanner depuis 00h00
-    // Si on est après 20h, scanner depuis 12h
+    // Déterminer la période à scanner : depuis le passage précédent (12h et 20h, heure de Paris).
+    // On raisonne en heure de Paris et non en heure serveur : le conteneur tourne en UTC, donc
+    // getHours() valait 11 au passage de 12h et la fenêtre démarrait dans le futur (aucun envoi).
     const now = new Date()
-    const hour = now.getHours()
+    const paris = getParisParts(now)
 
     let startTime: Date
-    if (hour >= 12 && hour < 20) {
-      // Cron de 12h : scanner depuis 00h00 aujourd'hui
-      startTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+    if (paris.hour >= 20) {
+      // Passage de 20h : depuis 12h aujourd'hui
+      startTime = parisWallTimeToUtc(paris.year, paris.month, paris.day, 12)
     } else {
-      // Cron de 20h : scanner depuis 12h aujourd'hui
-      startTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0)
+      // Passage de 12h : depuis 20h la veille (couvre aussi les inscriptions de la soirée et de la nuit)
+      startTime = parisWallTimeToUtc(paris.year, paris.month, paris.day - 1, 20)
     }
 
     console.log('[Daily Signups] Scanning signups since:', startTime.toISOString())
@@ -74,9 +75,9 @@ export async function GET(request: NextRequest) {
     )
 
     // Générer l'email récapitulatif
-    const timeRange = hour >= 12 && hour < 20
-      ? 'depuis ce matin (00h00)'
-      : 'depuis midi (12h00)'
+    const timeRange = paris.hour >= 20
+      ? 'depuis midi (12h00)'
+      : 'depuis hier soir (20h00)'
 
     const html = generateDailySignupEmail(usersWithAuth, timeRange)
     const text = generateDailySignupEmailText(usersWithAuth, timeRange)

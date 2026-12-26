@@ -1,10 +1,13 @@
 /**
  * Hook Next.js exécuté UNE fois au démarrage du serveur (instrumentation).
  *
- * On démarre ici une BOUCLE INTERNE qui appelle football-data toutes les 30 s pour mettre à jour
- * les scores live + finaliser les matchs terminés. Le serveur Next tourne en permanence dans le
- * conteneur Coolify → la boucle tourne en permanence aussi. AUCUN cron, AUCUN pg_net, AUCUN
- * service externe : c'est le poller principal, simple et fiable.
+ * On démarre ici deux BOUCLES INTERNES. Le serveur Next tourne en permanence dans le conteneur
+ * Coolify → elles tournent en permanence aussi. AUCUN cron externe, AUCUN pg_net.
+ *
+ * 1. Poller live : appelle football-data toutes les 30 s pour mettre à jour les scores live et
+ *    finaliser les matchs terminés (lib/live-poll-core.ts).
+ * 2. Planificateur des crons : lance les 13 crons métier à heure fixe, heure de Paris
+ *    (lib/internal-cron.ts). Remplace les workflows GitHub Actions planifiés.
  *
  * Les logs sont volontairement bavards pour qu'on voie dans Coolify exactement ce qui se passe.
  */
@@ -25,6 +28,13 @@ export async function register() {
     console.log('[live-poll] skip — NODE_ENV=development (dev local)')
     return
   }
+
+  // Les deux boucles sont indépendantes : un échec de démarrage de l'une ne bloque pas l'autre.
+  await startLivePollLoop()
+  await startCronLoop()
+}
+
+async function startLivePollLoop() {
   if ((globalThis as any).__livePollStarted) {
     console.log('[live-poll] skip — boucle déjà démarrée')
     return
@@ -59,4 +69,20 @@ export async function register() {
   console.log('[live-poll] ✅ boucle interne démarrée — football-data toutes les 30 s')
   tick() // premier passage immédiat
   setInterval(tick, 30_000)
+}
+
+async function startCronLoop() {
+  if ((globalThis as any).__internalCronStarted) {
+    console.log('[cron] skip — planificateur déjà démarré')
+    return
+  }
+  ;(globalThis as any).__internalCronStarted = true
+
+  try {
+    const { startInternalCron } = await import('./lib/internal-cron')
+    startInternalCron()
+  } catch (e: any) {
+    console.error('[cron] ÉCHEC démarrage du planificateur:', e?.message || e)
+    ;(globalThis as any).__internalCronStarted = false
+  }
 }
